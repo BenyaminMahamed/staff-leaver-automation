@@ -1,16 +1,27 @@
 # Staff Leaver Automation
 
-Removing access for staff who have left, using Microsoft Entra ID, PowerShell and Microsoft Graph.
+Removing access for staff who have left, using Microsoft Entra ID, PowerShell, Microsoft Graph and Azure.
+
+## Overview
+A script reads a staff list, finds people whose leave date has arrived, then disables their account, signs them out, removes their groups and logs each step. It currently runs by hand. The next stage moves it into Azure so it runs daily on its own.
 
 ## Problem
-Small businesses often remove staff access by hand, so people who have left can keep getting into accounts. A [Proton survey of UK SMBs](https://www.itsecurityguru.org/2026/01/23/more-than-half-of-former-uk-employees-still-have-access-to-company-spreadsheets-study-finds/) reported this as a common gap.
+> When someone leaves a business, their access should be removed straight away, and too often nobody does it.
+
+A [Proton survey of UK SMBs](https://www.itsecurityguru.org/2026/01/23/more-than-half-of-former-uk-employees-still-have-access-to-company-spreadsheets-study-finds/) reported former staff keeping access as a common gap.
 
 Gyms and dental practices with regular staff turnover are my target example. I have not yet confirmed the problem with one.
 
 ## Status
-Working when run by hand: disables leavers, revokes sessions, removes groups and logs each step. Tested on 31 December 2026 with fictitious users.
 
-## How it works
+| Stage | State |
+|---|---|
+| Preview mode | Tested |
+| Disable, sign out, remove groups, log | Tested by hand on 31 December 2026 with fictitious users |
+| Daily run in Azure | Planned |
+| Email notification | Planned |
+
+## Current architecture
 
 ```mermaid
 flowchart LR
@@ -23,6 +34,23 @@ flowchart LR
     F -- No --> H{-Apply added?}
     H -- No --> I[Preview only]
     H -- Yes --> J[Disable, sign out, remove groups, log]
+```
+
+## Planned architecture
+
+| Part | What it does | Azure service |
+|---|---|---|
+| Data | Holds the staff list | Blob Storage |
+| Trigger | Runs the script daily | Automation |
+| Storage | Keeps the log of actions | Table Storage |
+| Notification | Emails a manager what was removed | Communication Services |
+
+```mermaid
+flowchart LR
+    A[(Blob Storage: staff.csv)] --> B[Azure Automation: daily run]
+    B --> C[Entra ID via Microsoft Graph]
+    B --> D[(Table Storage: log)]
+    B --> E[Communication Services: email]
 ```
 
 ## Prerequisites
@@ -84,6 +112,7 @@ The log is in [leaver-log.csv](leaver-log.csv).
 - **Usernames without the domain**, so the same staff list works with any tenant.
 - **Own and admin accounts are skipped**, to avoid locking out administrators.
 - **Safe to run again**, as a second run only revokes sessions again.
+- **Azure Automation for scheduling**, because it runs PowerShell without a laptop being on.
 
 ## Limitations
 - Only covers accounts in Entra ID, not shared passwords or separate apps.
@@ -92,8 +121,10 @@ The log is in [leaver-log.csv](leaver-log.csv).
 - Skipping admin accounts has not been tested yet.
 
 ## Roadmap
-1. Run daily in Azure Automation
-2. Deploy with Terraform and GitHub Actions
-3. Add new starters
+1. Run daily in Azure Automation with a managed identity, so no password is stored
+2. Keep the staff list and log in Azure Storage
+3. Email a summary after each run
+4. Deploy with Terraform and GitHub Actions
+5. Add new starters
 
 All users and data are fictitious.
