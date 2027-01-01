@@ -18,6 +18,7 @@ Gyms and dental practices with regular staff turnover are my target example. I h
 |---|---|
 | Preview mode | Tested |
 | Disable, sign out, remove groups, log | Tested by hand on 31 December 2026 with fictitious users |
+| Admin accounts skipped | Tested in preview on 1 January 2027 |
 | Daily run in Azure | Planned |
 | Email notification | Planned |
 
@@ -82,11 +83,12 @@ Shows what would happen without changing anything.
 
 ## Test cases
 
-| User | Leave date | Expected | Result on 31 Dec 2026 |
+| User | Leave date | Expected | Result |
 |---|---|---|---|
-| achen | 30 Dec 2026 | Disabled, signed out, removed from group | Passed |
-| jpatel | None | No change | Passed |
-| mokafor | 31 Jan 2027 | No change | Passed |
+| achen | 30 Dec 2026 | Disabled, signed out, removed from group | Passed (31 Dec) |
+| jpatel | None | No change | Passed (31 Dec) |
+| mokafor | 31 Jan 2027 | No change | Passed (31 Dec) |
+| tadmin (Reports Reader) | 30 Dec 2026 | Skipped in preview | Passed (1 Jan) |
 
 A second run with `-Apply` did not disable or remove anything again.
 
@@ -104,6 +106,10 @@ Account after the run:
 
 ![Account disabled](03-alex-disabled.png)
 
+Admin account skipped:
+
+![Admin skipped](05-admin-skip.png)
+
 The log is in [leaver-log.csv](leaver-log.csv).
 
 ## Decisions
@@ -118,7 +124,8 @@ The log is in [leaver-log.csv](leaver-log.csv).
 - Only covers accounts in Entra ID, not shared passwords or separate apps.
 - Run by hand for now.
 - Relies on the staff list being up to date.
-- Skipping admin accounts has not been tested yet.
+- Admin roles held through a group, or only eligible (PIM), may not be detected.
+- Some apps can stay signed in for a while after sessions are revoked.
 
 ## Roadmap
 1. Run daily in Azure Automation with a managed identity, so no password is stored
