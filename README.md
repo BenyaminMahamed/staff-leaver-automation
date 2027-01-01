@@ -3,7 +3,7 @@
 Removing access for staff who have left, using Microsoft Entra ID, PowerShell, Microsoft Graph and Azure.
 
 ## Overview
-A script reads a staff list, finds people whose leave date has arrived, then disables their account, signs them out, removes their groups and logs each step. It currently runs by hand. The next stage moves it into Azure so it runs daily on its own.
+An Azure Automation runbook reads a staff list from Blob Storage, finds people whose leave date has arrived, then disables their account, revokes sign-in sessions and removes their groups. It signs in with a managed identity, so no password is stored.
 
 ## Problem
 > When someone leaves a business, their access should be removed straight away, and too often nobody does it.
@@ -16,122 +16,107 @@ Gyms and dental practices with regular staff turnover are my target example. I h
 
 | Stage | State |
 |---|---|
-| Preview mode | Tested |
-| Disable, sign out, remove groups, log | Tested by hand on 31 December 2026 with fictitious users |
-| Admin accounts skipped | Tested in preview on 1 January 2027 |
-| Daily run in Azure | Planned |
-| Email notification | Planned |
+| Script run by hand | Tested |
+| Run in Azure Automation with Apply | Tested on 1 January 2027 |
+| Daily schedule (06:00 UK) | Set up, first run due 2 January 2027 |
+| Log in Table Storage | Planned |
+| Email summary | Planned |
 
-## Current architecture
-
-```mermaid
-flowchart LR
-    A[staff.csv] --> B[PowerShell script]
-    B --> C{Leave date reached?}
-    C -- No --> D[No action]
-    C -- Yes --> E[Look up user in Entra ID]
-    E --> F{Own or admin account?}
-    F -- Yes --> G[Skip]
-    F -- No --> H{-Apply added?}
-    H -- No --> I[Preview only]
-    H -- Yes --> J[Disable, sign out, remove groups, log]
-```
-
-## Planned architecture
-
-| Part | What it does | Azure service |
-|---|---|---|
-| Data | Holds the staff list | Blob Storage |
-| Trigger | Runs the script daily | Automation |
-| Storage | Keeps the log of actions | Table Storage |
-| Notification | Emails a manager what was removed | Communication Services |
+## Architecture
 
 ```mermaid
 flowchart LR
-    A[(Blob Storage: staff.csv)] --> B[Azure Automation: daily run]
+    S[Daily schedule] --> B[Azure Automation runbook]
+    A[(Blob Storage: staff.csv)] --> B
     B --> C[Entra ID via Microsoft Graph]
-    B --> D[(Table Storage: log)]
-    B --> E[Communication Services: email]
+    B -.planned.-> D[(Table Storage: log)]
+    B -.planned.-> E[Communication Services: email]
 ```
 
 ## Prerequisites
-- Windows PowerShell 5.1
-- The `Microsoft.Graph.Authentication` module
-- A Microsoft Entra ID tenant and admin permission to disable users, revoke sessions and edit group members
+- An Azure subscription and a Microsoft Entra ID tenant
+- An Automation account with a system-assigned managed identity
+- `Microsoft.Graph.Authentication` module (PowerShell 5.1 runtime)
+- Graph permissions for the identity: `User.Read.All`, `User.EnableDisableAccount.All`, `User.RevokeSessions.All`, `GroupMember.ReadWrite.All`
+- A private `staff-data` container holding `staff.csv`, with `Storage Blob Data Reader` for the identity
 
-## Setup and run
+## Run
 
-```powershell
-Install-Module Microsoft.Graph.Authentication -Scope CurrentUser
-Set-ExecutionPolicy -Scope Process RemoteSigned
-```
+Runbook: [`Disable-Leavers-Runbook.ps1`](Disable-Leavers-Runbook.ps1)
 
-### Preview
-Shows what would happen without changing anything.
+| Parameter | Value |
+|---|---|
+| Domain | `<tenant>.onmicrosoft.com` |
+| StorageAccount | Your storage account name |
+| Apply | `False` previews (default), `True` makes changes |
 
-```powershell
-.\Disable-Leavers.ps1 -Domain <tenant>.onmicrosoft.com
-```
-
-### Make changes
+To run it by hand from a laptop instead:
 
 ```powershell
-.\Disable-Leavers.ps1 -Domain <tenant>.onmicrosoft.com -Apply
+.\Disable-Leavers.ps1 -Domain <tenant>.onmicrosoft.com          # preview
+.\Disable-Leavers.ps1 -Domain <tenant>.onmicrosoft.com -Apply   # make changes
 ```
-
-`Preview-Leavers.ps1` is the earlier read-only version.
 
 ## Test cases
 
-| User | Leave date | Expected | Result |
-|---|---|---|---|
-| achen | 30 Dec 2026 | Disabled, signed out, removed from group | Passed (31 Dec) |
-| jpatel | None | No change | Passed (31 Dec) |
-| mokafor | 31 Jan 2027 | No change | Passed (31 Dec) |
-| tadmin (Reports Reader) | 30 Dec 2026 | Skipped in preview | Passed (1 Jan) |
-
-A second run with `-Apply` did not disable or remove anything again.
+| Test | Expected | Result |
+|---|---|---|
+| Leave date passed (by hand) | Disabled, signed out, removed from group | Passed |
+| No leave date (by hand) | No change | Passed |
+| Future leave date (by hand) | No change | Passed |
+| Second run (by hand) | Nothing disabled or removed twice | Passed |
+| Admin account, preview in Azure | Skipped | Passed |
+| Leave date passed, Apply in Azure | Disabled, signed out, removed from group | Passed |
 
 ## Evidence
 
-Preview:
+Permissions granted to the managed identity:
 
-![Preview](02-apply-preview.png)
+![Permissions](06-permissions.png)
 
-Changes applied, then run a second time:
+Cloud sign-in and reading the staff list:
 
-![Apply result](04-apply-result.png)
+![Sign-in](07-cloud-signin.png)
+![Blob read](08-blob-read.png)
 
-Account after the run:
+Preview and admin skip in Azure:
 
-![Account disabled](03-alex-disabled.png)
+![Cloud preview](09-cloud-preview.png)
+![Cloud admin skip](10-cloud-admin-skip.png)
 
-Admin account skipped:
+Real run in Azure:
 
-![Admin skipped](05-admin-skip.png)
+![Cloud apply](11-cloud-apply.png)
 
-The log is in [leaver-log.csv](leaver-log.csv).
+Schedule:
+
+![Schedule](12-schedule.png)
+
+## Problems I hit
+
+| Problem | Fix |
+|---|---|
+| Free trial subscription could not create Automation in UK South | Used North Europe |
+| Permissions script reported success with an empty ID | Set the ID first and stopped the script on any error |
 
 ## Decisions
 - **Preview by default**, so mistakes show up before anything changes.
-- **CSV as the staff list**, because a small business can edit it without technical skills.
-- **Usernames without the domain**, so the same staff list works with any tenant.
-- **Own and admin accounts are skipped**, to avoid locking out administrators.
-- **Safe to run again**, as a second run only revokes sessions again.
-- **Azure Automation for scheduling**, because it runs PowerShell without a laptop being on.
+- **Managed identity**, so there is no password to store or leak.
+- **CSV in Blob Storage**, so the list can change without touching the code.
+- **Admin accounts are skipped**, to avoid locking out administrators.
+- **Azure Automation**, so it runs without a laptop being on.
 
 ## Limitations
 - Only covers accounts in Entra ID, not shared passwords or separate apps.
-- Run by hand for now.
+- The cloud run's output is only kept in Automation job history for now.
 - Relies on the staff list being up to date.
 - Admin roles held through a group, or only eligible (PIM), may not be detected.
 - Some apps can stay signed in for a while after sessions are revoked.
 
 ## Roadmap
-1. Run daily in Azure Automation with a managed identity, so no password is stored
-2. Keep the staff list and log in Azure Storage
-3. Email a summary after each run
-4. Deploy with Terraform and GitHub Actions
-5. Add new starters
+1. Log each action to Table Storage
+2. Email a summary after each run
+3. Deploy with Terraform and GitHub Actions
+4. Add new starters
 
 All users and data are fictitious.
